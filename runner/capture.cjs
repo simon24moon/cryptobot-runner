@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { installAnnouncementHandler, captureChart } = require('./capture-view.cjs');
 let playwright;
 try { playwright = require('playwright'); } catch { if (!process.env.PLAYWRIGHT_MODULE) throw Error('Install Playwright or set PLAYWRIGHT_MODULE'); playwright = require(process.env.PLAYWRIGHT_MODULE); }
 const root=__dirname;
@@ -29,6 +30,7 @@ async function selectPeriod(page){
  try {
  const page=await browser.newPage({viewport:config.viewport,locale:'en-US',timezoneId:config.timezone});
  page.setDefaultTimeout(25000);
+ await installAnnouncementHandler(page);
  let reloadRequired=true;
  const targets=categoryMode?categories:config.rankRanges.map(([start,end])=>({start,end,name:`${start} - ${end}`}));
  for(const [index,target] of targets.entries()){
@@ -56,17 +58,17 @@ async function selectPeriod(page){
     },label,{timeout:25000});
     await page.waitForTimeout(2200);
     await page.waitForFunction(()=>{
-      const c=document.querySelector('canvas'); if(!c||c.width<500)return false;
+      const c=document.querySelector('.bubble-chart > canvas'); if(!c||c.width<500)return false;
       const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
       let colored=0;for(let i=0;i<d.length;i+=64){const r=d[i],g=d[i+1],b=d[i+2];if(Math.max(r,g)>60&&Math.abs(r-g)>25&&Math.max(r,g)>b*1.25)colored++;}
       return colored>500;
     });
-    await page.mouse.move(0,0);
     const filename=categoryMode?`${String(index+1).padStart(2,'0')}-${target.slug}-${config.chartPeriod}.png`:`${String(start).padStart(4,'0')}-${String(end).padStart(4,'0')}-${config.chartPeriod}.png`;
     const file=path.join(dir,filename);
-    await page.screenshot({path:file,fullPage:false});
-    const sha256=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    const image=await captureChart(page);
+    const sha256=crypto.createHash('sha256').update(image).digest('hex');
     if(manifest.files.some(f=>f.sha256===sha256))throw Error('Duplicate image');
+    fs.writeFileSync(file,image);
     const item=categoryMode?{category:label,slug:target.slug,itemCount:await page.locator('table .currency-rank').count()}:{start,end};
     manifest.files.push({...item,filename,sha256,capturedAt:new Date().toISOString()});save();
     console.log(`Captured ${label}`);success=true;break;
